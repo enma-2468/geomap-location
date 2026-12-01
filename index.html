@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#111111">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<title>GeoStamp</title>
+<style>
+  body{margin:0;padding:16px;min-height:100vh;box-sizing:border-box;display:flex;flex-direction:column;gap:12px;
+       font:16px system-ui,sans-serif;background:#111;color:#eee}
+  #gps{padding:12px;border-radius:8px;background:#222;font-family:monospace}
+  label,button,a{display:block;padding:16px;border:0;border-radius:8px;background:#1a73e8;color:#fff;
+       font:600 18px system-ui,sans-serif;text-align:center;text-decoration:none}
+  img{max-width:100%;border-radius:8px}
+  [hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div id="gps">Waiting for GPS…</div>
+<label>📷 Take stamped photo<input id="cam" type="file" accept="image/*" capture="environment" hidden></label>
+<img id="out" alt="Stamped photo" hidden>
+<a id="save" hidden>💾 Save to phone</a>
+<button id="share" hidden>📤 Share</button>
+<script>
+const $ = id => document.getElementById(id);
+const fmt = c => `${c.latitude.toFixed(6)}, ${c.longitude.toFixed(6)} ±${Math.round(c.accuracy)}m`;
+let pos = null, file = null;
+
+// GPS comes from the satellite chip, so it works with no internet (first fix can take a minute outdoors).
+navigator.geolocation.watchPosition(
+  p => { pos = p; $('gps').textContent = '📍 ' + fmt(p.coords); },
+  e => { $('gps').textContent = 'GPS error: ' + e.message; },
+  { enableHighAccuracy: true, maximumAge: 0 }
+);
+
+$('cam').onchange = async () => {
+  const photo = $('cam').files[0];
+  if (!photo) return;
+  const now = new Date();
+  const lines = [now.toLocaleString()];
+  if (!pos) lines.push('No GPS fix');
+  else {
+    const age = (now - pos.timestamp) / 1000;
+    lines.push(fmt(pos.coords) + (age > 60 ? ` (fix ${Math.round(age / 60)} min old)` : ''));
+    if (pos.coords.altitude != null) lines.push(`Alt ${Math.round(pos.coords.altitude)} m`);
+  }
+
+  const img = await createImageBitmap(photo, { imageOrientation: 'from-image' });
+  const c = document.createElement('canvas');
+  c.width = img.width; c.height = img.height;
+  const x = c.getContext('2d');
+  x.drawImage(img, 0, 0);
+  const s = Math.round(Math.min(c.width, c.height) / 24), lh = s * 1.3, h = lines.length * lh + s;
+  x.fillStyle = 'rgba(0,0,0,.55)';
+  x.fillRect(0, c.height - h, c.width, h);
+  x.fillStyle = '#fff'; x.font = `bold ${s}px sans-serif`; x.textBaseline = 'top';
+  lines.forEach((l, i) => x.fillText(l, s / 2, c.height - h + s / 2 + i * lh));
+
+  const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.92));
+  const name = 'geostamp-' + now.toISOString().slice(0, 19).replace(/\D/g, '') + '.jpg';
+  file = new File([blob], name, { type: 'image/jpeg' });
+  URL.revokeObjectURL($('out').src);
+  $('out').src = $('save').href = URL.createObjectURL(blob);
+  $('save').download = name;
+  $('out').hidden = $('save').hidden = false;
+  $('share').hidden = !navigator.canShare?.({ files: [file] });
+};
+
+$('share').onclick = () => navigator.share({ files: [file] }).catch(() => {});
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>
